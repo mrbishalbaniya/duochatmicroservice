@@ -66,11 +66,18 @@ func main() {
 
 	router.GET("/health/", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 
+	// Serve API documentation
+	router.StaticFile("/docs", "./docs.html")
+	router.StaticFile("/openapi.yaml", "./openapi.yaml")
+
 	handlers := chat.NewHandlers(store, bus, notifyClient, uploader, cfg.JWTSecret)
 	api := router.Group("/api/chat", auth.RequireAuth(cfg.JWTSecret))
 	handlers.Register(api)
 
-	router.GET("/ws/chat/:id", auth.RequireAuth(cfg.JWTSecret), ws.Handler(ws.Deps{
+	// Trailing slash matches the frontend's getChatWebSocketUrl() (DuoFrontend/lib/chatWebSocket.ts),
+	// which builds /ws/chat/:id/ the same way Django's urlpattern does — Gin does not
+	// redirect trailing-slash mismatches for a WebSocket upgrade request, so this must match exactly.
+	router.GET("/ws/chat/:id/", auth.RequireAuth(cfg.JWTSecret), ws.Handler(ws.Deps{
 		Hub: hub, Store: store, Bus: bus, Notify: notifyClient,
 	}))
 

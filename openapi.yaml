@@ -1,0 +1,1001 @@
+openapi: 3.0.3
+info:
+  title: Duo Chat Service API
+  description: |
+    Real-time chat microservice for the Duo dating application.
+    
+    ## Authentication
+    Most endpoints require JWT authentication via the `Authorization: Bearer <token>` header.
+    The JWT token should be obtained from the main Django backend authentication system.
+    
+    ## Internal Endpoints
+    Endpoints under `/internal/` are protected by a shared secret token and are only called by the Django monolith.
+    
+    ## WebSocket
+    Real-time messaging is handled via WebSocket connections at `/ws/chat/:id/` using a temporary ticket obtained from the REST API.
+  version: 1.0.0
+  contact:
+    name: Duo Development Team
+  
+servers:
+  - url: http://localhost:8090
+    description: Local development server
+  - url: http://localhost:8090/api/chat
+    description: Chat API endpoints
+
+tags:
+  - name: Conversations
+    description: Manage chat conversations
+  - name: Messages
+    description: Send and manage messages
+  - name: Media
+    description: Upload chat media
+  - name: Internal
+    description: Internal sync endpoints (monolith only)
+  - name: Health
+    description: Service health check
+
+security:
+  - BearerAuth: []
+
+paths:
+  /health/:
+    get:
+      tags:
+        - Health
+      summary: Health check endpoint
+      description: Returns service health status
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /api/chat/conversations/:
+    get:
+      tags:
+        - Conversations
+      summary: List conversations
+      description: Get all conversations for the authenticated user
+      parameters:
+        - name: archived
+          in: query
+          schema:
+            type: boolean
+          description: Show archived conversations
+        - name: unread
+          in: query
+          schema:
+            type: boolean
+          description: Show only unread conversations
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 200
+            maximum: 500
+          description: Maximum number of conversations to return
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+          description: Pagination offset
+      responses:
+        '200':
+          description: List of conversations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Conversation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/chat/conversations/{id}/:
+    get:
+      tags:
+        - Conversations
+      summary: Get conversation details
+      description: Retrieve details of a specific conversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Conversation details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/settings/:
+    patch:
+      tags:
+        - Conversations
+      summary: Update conversation settings
+      description: Update user preferences for a conversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSettingsRequest'
+      responses:
+        '200':
+          description: Settings updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationPreference'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/messages/:
+    get:
+      tags:
+        - Messages
+      summary: List messages
+      description: Get messages for a conversation with pagination
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+          description: Maximum number of messages to return
+        - name: before
+          in: query
+          schema:
+            type: integer
+            format: int64
+          description: Return messages before this message ID
+      responses:
+        '200':
+          description: List of messages
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                  has_more:
+                    type: boolean
+                    description: Whether more messages are available
+                  next_before:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: Message ID to use for next page
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    
+    post:
+      tags:
+        - Messages
+      summary: Send a message
+      description: Send a new message in a conversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '201':
+          description: Message sent successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/typing/:
+    post:
+      tags:
+        - Messages
+      summary: Typing indicator
+      description: Send a typing heartbeat to show the user is typing
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Typing status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/ws-ticket/:
+    post:
+      tags:
+        - Conversations
+      summary: Get WebSocket ticket
+      description: Obtain a temporary ticket for WebSocket authentication
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: WebSocket ticket generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket:
+                    type: string
+                    description: Temporary authentication ticket (valid for 60 seconds)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/clear/:
+    post:
+      tags:
+        - Conversations
+      summary: Clear chat history
+      description: Clear all messages in a conversation for the current user
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Chat history cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/unmatch/:
+    post:
+      tags:
+        - Conversations
+      summary: Unmatch
+      description: Unmatch with the other user
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Unmatched successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/chat/conversations/{id}/block/:
+    post:
+      tags:
+        - Conversations
+      summary: Block user
+      description: Block the other user in this conversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: User blocked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/unmatch-and-block/:
+    post:
+      tags:
+        - Conversations
+      summary: Unmatch and block
+      description: Unmatch and block the other user simultaneously
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Unmatched and blocked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/chat/conversations/{id}/report/:
+    post:
+      tags:
+        - Conversations
+      summary: Report user
+      description: Report the other user for inappropriate behavior
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  description: Reason for reporting
+                  example: Inappropriate content
+      responses:
+        '200':
+          description: Report submitted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/conversations/{id}/security-events/:
+    post:
+      tags:
+        - Conversations
+      summary: Record security event
+      description: Record a security event (e.g., screenshot taken)
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - event_code
+              properties:
+                event_code:
+                  type: string
+                  enum: [SCREENSHOT_TAKEN, SCREEN_RECORDING_STARTED, SCREEN_RECORDING_STOPPED]
+                  description: Type of security event
+      responses:
+        '201':
+          description: Security event recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/messages/{id}/delete/:
+    post:
+      tags:
+        - Messages
+      summary: Delete a message
+      description: Delete a message for yourself or for everyone
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: Message ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                delete_type:
+                  type: string
+                  enum: [for_me, for_everyone]
+                  default: for_me
+                  description: Delete scope
+      responses:
+        '200':
+          description: Message deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/messages/{id}/react/:
+    post:
+      tags:
+        - Messages
+      summary: React to a message
+      description: Add or remove an emoji reaction to a message
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: Message ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - emoji
+              properties:
+                emoji:
+                  type: string
+                  description: Emoji to react with
+                  example: "👍"
+      responses:
+        '200':
+          description: Reaction toggled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/chat/upload/:
+    post:
+      tags:
+        - Media
+      summary: Upload image
+      description: Upload an image for use in chat messages
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - image
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: Image file to upload
+      responses:
+        '201':
+          description: Image uploaded successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                    description: Public URL of the uploaded image
+                  public_id:
+                    type: string
+                    description: Cloudinary public ID
+                  width:
+                    type: integer
+                    description: Image width in pixels
+                  height:
+                    type: integer
+                    description: Image height in pixels
+                  bytes:
+                    type: integer
+                    description: File size in bytes
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Media storage not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /internal/users/sync:
+    post:
+      tags:
+        - Internal
+      summary: Sync user data
+      description: Internal endpoint to sync user data from Django monolith
+      security:
+        - InternalToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - id
+              properties:
+                id:
+                  type: integer
+                  format: int64
+                  description: User ID
+                username:
+                  type: string
+                  description: Username
+                full_name:
+                  type: string
+                  description: Full name
+                photo_url:
+                  type: string
+                  description: Profile photo URL
+      responses:
+        '200':
+          description: User synced successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/matches/sync:
+    post:
+      tags:
+        - Internal
+      summary: Sync match data
+      description: Internal endpoint to sync match data from Django monolith
+      security:
+        - InternalToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - id
+                - user1_id
+                - user2_id
+              properties:
+                id:
+                  type: integer
+                  format: int64
+                  description: Match ID
+                user1_id:
+                  type: integer
+                  format: int64
+                  description: First user ID
+                user2_id:
+                  type: integer
+                  format: int64
+                  description: Second user ID
+                matched_at:
+                  type: string
+                  format: date-time
+                  description: Match timestamp (RFC3339)
+      responses:
+        '200':
+          description: Match synced successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  conversation_public_id:
+                    type: string
+                    description: Public ID of the created conversation
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/matches/{id}:
+    delete:
+      tags:
+        - Internal
+      summary: Delete match
+      description: Internal endpoint to delete a match
+      security:
+        - InternalToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: Match ID to delete
+      responses:
+        '200':
+          description: Match deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token obtained from Django backend authentication
+    
+    InternalToken:
+      type: http
+      scheme: bearer
+      description: Shared secret token for internal monolith-to-service communication
+
+  parameters:
+    ConversationId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Conversation ID or public ID
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        full_name:
+          type: string
+        photo_url:
+          type: string
+
+    ReplyPreview:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        content:
+          type: string
+        sender_name:
+          type: string
+        image_url:
+          type: string
+        message_type:
+          type: string
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        content:
+          type: string
+        image_url:
+          type: string
+        message_type:
+          type: string
+          enum: [text, image, system]
+        timestamp:
+          type: string
+          format: date-time
+        delivered_at:
+          type: string
+          format: date-time
+          nullable: true
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+        edited_at:
+          type: string
+          format: date-time
+          nullable: true
+        is_read:
+          type: boolean
+        sender_id:
+          type: integer
+          format: int64
+        sender_name:
+          type: string
+        sender_photo:
+          type: string
+        is_mine:
+          type: boolean
+        reactions:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: integer
+              format: int64
+          description: Map of emoji to array of user IDs who reacted
+        reply_to:
+          $ref: '#/components/schemas/ReplyPreview'
+          nullable: true
+        is_deleted_for_everyone:
+          type: boolean
+        is_deleted_for_me:
+          type: boolean
+        event_code:
+          type: string
+          description: Security event code for system messages
+
+    ConversationPreference:
+      type: object
+      properties:
+        nickname:
+          type: string
+        is_archived:
+          type: boolean
+        is_muted:
+          type: boolean
+        is_pinned:
+          type: boolean
+        notify_screenshots:
+          type: boolean
+        secure_chat:
+          type: boolean
+
+    Conversation:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        public_id:
+          type: string
+        match_id:
+          type: integer
+          format: int64
+        match_created_at:
+          type: string
+          format: date-time
+        other_user_id:
+          type: integer
+          format: int64
+        other_user_profile:
+          $ref: '#/components/schemas/User'
+        other_user_nickname:
+          type: string
+        last_message:
+          $ref: '#/components/schemas/Message'
+          nullable: true
+        last_message_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        is_other_user_typing:
+          type: boolean
+        unread_count:
+          type: integer
+        is_archived:
+          type: boolean
+        is_muted:
+          type: boolean
+        is_pinned:
+          type: boolean
+        notify_screenshots:
+          type: boolean
+        secure_chat:
+          type: boolean
+
+    SendMessageRequest:
+      type: object
+      properties:
+        content:
+          type: string
+          description: Message text content
+        image_url:
+          type: string
+          description: URL of uploaded image
+        reply_to_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: ID of message being replied to
+      description: Either content or image_url must be provided
+
+    UpdateSettingsRequest:
+      type: object
+      properties:
+        nickname:
+          type: string
+          nullable: true
+          maxLength: 64
+        is_archived:
+          type: boolean
+          nullable: true
+        is_muted:
+          type: boolean
+          nullable: true
+        is_pinned:
+          type: boolean
+          nullable: true
+        notify_screenshots:
+          type: boolean
+          nullable: true
+        secure_chat:
+          type: boolean
+          nullable: true
+
+    SuccessResponse:
+      type: object
+      properties:
+        detail:
+          type: string
+          description: Success message
+
+    Error:
+      type: object
+      properties:
+        detail:
+          type: string
+          description: Error message
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail: Invalid request body.
+
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail: Unauthorized.
+
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail: Forbidden.
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail: Conversation not found.
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail: Internal error.
+
+    BadGateway:
+      description: External service error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            detail: Could not unmatch right now.
