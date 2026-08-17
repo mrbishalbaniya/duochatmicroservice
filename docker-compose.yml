@@ -1,0 +1,44 @@
+# Local dev stack for chat-service. Run alongside the existing DuoBackend
+# monolith (which keeps its own Postgres + Redis); this file only sets up
+# what chat-service needs that isn't already running.
+#
+# Usage:
+#   cd DuoBackend/chat-service
+#   cp .env.example .env   # then fill in the values marked blank
+#   docker compose up --build
+#
+# If you already have Redis running for the monolith, delete the "redis"
+# service below and point REDIS_URL at that instance instead — they share
+# the same Redis safely (see .env.example).
+
+services:
+  chat-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: duo_chat
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - chat_db_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  chat-service:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@chat-db:5432/duo_chat?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8090:8090"
+    depends_on:
+      - chat-db
+      - redis
+
+volumes:
+  chat_db_data:
